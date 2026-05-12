@@ -10,25 +10,21 @@ export const sendMessage = (data: {
   agent_name?: string
 }): Promise<{ response: string; user_id: string }> => request.post('/chat/send', data)
 
-/** 通过 fetch + ReadableStream 实现 SSE POST 流式对话（不走 axios） */
-export function streamChat(
-  payload: { message: string; context?: Record<string, unknown>; agent_name?: string },
-  token: string,
-  callbacks: {
-    onRouting?: (data: import('@/types').SseEvent) => void
-    onToken: (text: string) => void
-    onDone?: (turnId: string) => void
-    onError?: (msg: string) => void
-  },
-): Promise<void> {
-  return import('@/utils/stream').then(({ streamChat: sc }) =>
-    sc(payload, token, callbacks),
-  )
-}
+export const cancelStream = (): Promise<{
+  cancelled: boolean
+  user_id: string
+  message: string
+}> => request.post('/chat/cancel', {})
+
+export const respondConsent = (data: {
+  request_id: string
+  decision: 'allow' | 'deny' | 'conversation'
+}): Promise<{ resolved: boolean; request_id: string; decision: string }> =>
+  request.post('/chat/consent', data)
 
 export const uploadContent = (
   data: { files?: File[]; text?: string; message?: string; agent_name?: string },
-  token: string,
+  _token?: string,
 ): Promise<{
   user_id: string
   files: unknown[]

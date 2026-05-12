@@ -22,29 +22,32 @@ src/
 ├── api/              # HTTP 接口封装（对应后端路由）
 │   ├── request.ts    # Axios 实例、拦截器
 │   ├── auth.ts       # 认证（登录/注册/加密）
-│   ├── chat.ts       # 对话、流式、上传
+│   ├── chat.ts       # 对话、流式、上传、consent 响应
 │   ├── models.ts     # 模型管理
 │   ├── agents.ts     # Agent 管理
-│   ├── tools.ts      # 工具管理
+│   ├── tools.ts      # 工具管理 + 危险操作开关
 │   └── scheduler.ts  # 定时任务
 ├── stores/           # Pinia 全局状态
 │   ├── auth.ts       # 登录态、token、用户信息
-│   └── chat.ts       # 消息列表、流式状态、历史
+│   └── chat.ts       # 消息列表、流式状态、pipeline、历史
 ├── views/            # 页面组件（路由级）
 │   ├── auth/LoginView.vue
-│   ├── chat/ChatView.vue
+│   ├── chat/ChatView.vue          # 含 ConsentDialog 集成
 │   ├── models/ModelsView.vue
 │   ├── agents/AgentsView.vue
-│   ├── tools/ToolsView.vue
+│   ├── tools/
+│   │   ├── ToolsView.vue          # Tab：工具列表 / 危险操作配置
+│   │   └── DangerousOpsSettings.vue  # 危险操作类型开关配置
 │   └── scheduler/SchedulerView.vue
 ├── components/
-│   └── layout/MainLayout.vue  # 侧边栏 + 主内容框架
+│   ├── layout/MainLayout.vue      # 侧边栏 + 主内容框架
+│   └── ConsentDialog.vue          # 危险操作授权弹窗
 ├── router/index.ts   # 路由定义 + 登录守卫
 ├── types/
 │   ├── index.ts      # 所有业务类型定义
 │   └── api.ts        # FastAPI 错误类型
 └── utils/
-    └── stream.ts     # SSE 流式对话解析器
+    └── stream.ts     # SSE 流式对话解析器（含 consent_required 处理）
 ```
 
 ---
@@ -78,23 +81,66 @@ src/
 
 聊天采用 **Server-Sent Events** 而非 WebSocket，通过 `fetch` + `ReadableStream` 实现（Axios 不支持流式读取，故绕过）。
 
-实现位于 `src/utils/stream.ts`，支持四种 SSE 事件类型：
+实现位于 `src/utils/stream.ts`，支持完整的 SSE 事件类型：
 
-| 事件 `type` | 说明 |
-|-------------|------|
-| `routing`   | 意图识别/路由结果（选择了哪个 Agent） |
-| `token`     | 逐字输出的文本片段 |
-| `done`      | 对话完成，携带 `turn_id` |
-| `error`     | 服务端错误消息 |
+| 事件 `type`       | 说明 |
+|-------------------|------|
+| `routing`         | 意图识别/路由结果（选择了哪个 Agent） |
+| `planning`        | Pipeline 规划完成（含 agent 列表和描述） |
+| `agent_start`     | 某个 Agent 开始执行 |
+| `step_start`      | Agent 内部子步骤开始 |
+| `step_done`       | Agent 内部子步骤完成 |
+| `tool_call`       | 工具调用开始（含工具名和参数） |
+| `tool_result`     | 工具调用成功（含结果和耗时） |
+| `tool_error`      | 工具调用失败 |
+| `agent_done`      | Agent 执行完成 |
+| `consent_required`| 危险操作授权请求（含 `request_id`、`tool_name`、`operation`） |
+| `token`           | 逐字输出的文本片段 |
+| `done`            | 对话完成，携带 `turn_id` |
+| `cancelled`       | 对话已被用户取消 |
+| `error`           | 服务端错误消息 |
 
-`ChatView` 通过 `chatStore.appendStreamToken()` 实时拼接文字，`chatStore.commitStream()` 在完成后将完整消息推入列表。
+`ChatView` 通过 `chatStore.appendStreamToken()` 实时拼接文字，`chatStore.commitStream()` 在完成后将完整消息**深拷贝** Pipeline 状态并推入列表（确保历史消息 Pipeline 面板数据独立于 store 状态）。
 
 ### 3.4 状态管理
 
 | Store | 持久化 | 内容 |
 |-------|--------|------|
 | `auth` | `localStorage` | `token`、`user_id`、`username` |
-| `chat` | 内存 | 消息列表、流式缓冲、选中 Agent |
+| `chat` | 内存 | 消息列表、流式缓冲、选中 Agent、Pipeline 执行状态 |
+
+`chat` Store 中的 `pipeline: PipelineState` 跟踪完整的 Agent 执行过程：
+
+```typescript
+interface PipelineState {
+  planAgents:        string[]               // 规划的 agent 顺序
+  agentDescriptions: Record<string, string> // agent 名 → 任务描述
+  agents:            PipelineAgent[]        // 运行时状态
+  expanded:          boolean
+  done:              boolean
+  cancelled:         boolean
+  routerIteration:   number                 // 重规划计数
+}
+```
+
+`commitStream()` 使用 `JSON.parse(JSON.stringify(...))` 深拷贝 `pipeline`，与 store 的响应式代理解耦，确保历史消息的 Pipeline 面板不受后续 reset 影响。
+
+### 3.5 危险操作授权流程（ConsentDialog）
+
+当 SSE 收到 `consent_required` 事件时，`ChatView` 弹出 `ConsentDialog`，挂起流式输出等待用户决策：
+
+```
+SSE consent_required → pendingConsent ref 赋值 → ConsentDialog 显示
+  ↓ 用户选择
+respondConsent(request_id, decision) → POST /chat/consent
+  ↓ 服务端 Future resolved
+  → 工具恢复执行 → SSE 继续输出 → ConsentDialog 关闭
+```
+
+三种决策：
+- **拒绝**：工具返回错误，LLM 知晓并给出提示
+- **允许**：仅本次调用放行
+- **当前对话允许**：本轮所有危险操作自动放行，不再弹窗
 
 ### 3.5 路由守卫
 
@@ -133,11 +179,18 @@ src/
 
 ### 4.5 工具管理（`/tools`）
 
+页面包含两个 Tab：
+
+**工具列表**
 - 工具执行位置分 `server`（服务端运行）和 `client`（客户端运行）两种。
-- 两种创建方式：
-  - **自然语言**（`input_type: 'doc'`）：填写功能描述，AI 自动生成 Python 代码。
-  - **直接提交代码**（`input_type: 'code'`）：手写 `async def execute(params, context)` 函数体。
+- 两种创建方式：自然语言（AI 生成代码）/ 直接提交代码。
 - 只有 `owner_user_id === auth.userId` 的工具可以编辑/删除。
+
+**危险操作配置**（`DangerousOpsSettings.vue`）
+- 列出全部危险操作类型（修改、删除、执行命令等）。
+- 每行显示操作名、说明，以及「开启/关闭授权」Toggle 按钮。
+- 关闭授权后，该类操作执行时不再弹窗，自动放行。
+- 调用 `GET /tools/dangerous-ops` 加载状态，`PATCH /tools/dangerous-ops/{op_type}` 切换。
 
 ### 4.6 定时任务（`/scheduler`）
 
@@ -195,12 +248,41 @@ interface ToolInfo {
   source: string                        // 'code' | 'user' | 'agent'
 }
 
+// 危险操作类型开关状态
+interface DangerousOpStatus {
+  op_type:    string   // 操作类型标识，如 "modify" / "delete"
+  label:      string   // 可读名称，如 "修改文件/数据"
+  is_enabled: boolean  // true=需授权（默认），false=自动放行
+}
+
 // SSE 流式事件
+type SseEventType =
+  | 'routing' | 'planning'
+  | 'agent_start' | 'agent_done'
+  | 'step_start' | 'step_done'
+  | 'tool_call' | 'tool_result' | 'tool_error'
+  | 'consent_required'
+  | 'token' | 'done' | 'cancelled' | 'error'
+
 interface SseEvent {
-  type: 'routing' | 'token' | 'done' | 'error'
-  text?: string       // token 事件
-  turn_id?: string    // done 事件
-  message?: string    // error 事件
+  type:            SseEventType
+  text?:           string      // token 事件
+  turn_id?:        string      // done / cancelled 事件
+  message?:        string      // error 事件
+  request_id?:     string      // consent_required 事件
+  tool_name?:      string      // consent_required 事件
+  operation?:      string      // consent_required 事件
+  consent_options?: string[]   // consent_required 事件（可选决策列表）
+}
+
+// Pipeline Agent 状态
+interface PipelineAgent {
+  name:            string
+  taskDescription: string
+  status:          'running' | 'done' | 'error'
+  steps:           PipelineStep[]
+  tools:           PipelineTool[]
+  replanCount:     number
 }
 ```
 

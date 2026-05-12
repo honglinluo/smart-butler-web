@@ -4,6 +4,9 @@ import { listTools, createTool, updateTool, deleteTool } from '@/api/tools'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import type { ToolInfo, CreateToolForm } from '@/types'
+import DangerousOpsSettings from './DangerousOpsSettings.vue'
+
+const activeTab = ref('tools')
 
 const tools = ref<ToolInfo[]>([])
 const loading = ref(false)
@@ -101,6 +104,14 @@ async function handleDelete(t: ToolInfo) {
 
 <template>
   <div class="page-container">
+    <el-tabs v-model="activeTab" style="margin-bottom: 16px;">
+      <el-tab-pane label="工具列表" name="tools" />
+      <el-tab-pane label="危险操作配置" name="dangerous-ops" />
+    </el-tabs>
+
+    <DangerousOpsSettings v-if="activeTab === 'dangerous-ops'" />
+
+    <template v-if="activeTab === 'tools'">
     <div class="page-header">
       <h2>工具管理</h2>
       <el-button type="primary" icon="Plus" @click="() => { form = emptyForm(); createDialog = true }">
@@ -214,6 +225,7 @@ async function handleDelete(t: ToolInfo) {
         <el-button type="primary" :loading="submitting" @click="submitEdit">保存</el-button>
       </template>
     </el-dialog>
+    </template>
   </div>
 </template>
 

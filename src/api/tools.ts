@@ -1,5 +1,5 @@
 import request from './request'
-import type { ToolInfo, CreateToolForm } from '@/types'
+import type { ToolInfo, CreateToolForm, DangerousOpStatus } from '@/types'
 
 export const listTools = (params?: {
   source?: string
@@ -24,3 +24,12 @@ export const updateTool = (
 
 export const deleteTool = (toolId: string): Promise<{ message: string }> =>
   request.delete(`/tools/${toolId}`)
+
+export const listDangerousOps = (): Promise<DangerousOpStatus[]> =>
+  request.get('/tools/dangerous-ops')
+
+export const toggleDangerousOp = (
+  opType: string,
+  isEnabled: boolean,
+): Promise<{ message: string; is_enabled: boolean }> =>
+  request.patch(`/tools/dangerous-ops/${opType}`, { is_enabled: isEnabled })
