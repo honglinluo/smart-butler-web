@@ -185,6 +185,7 @@ export interface PipelineState {
 
 // ─── SSE 事件 ────────────────────────────────────────────────
 export type SseEventType =
+  | 'stream_start'
   | 'planning'
   | 'agent_start'
   | 'agent_done'
@@ -209,6 +210,8 @@ export interface SsePipelineStep {
 
 export interface SseEvent {
   type: SseEventType
+  // stream_start
+  stream_id?: string
   // token
   text?: string
   // planning

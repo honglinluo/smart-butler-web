@@ -10,11 +10,11 @@ export const sendMessage = (data: {
   agent_name?: string
 }): Promise<{ response: string; user_id: string }> => request.post('/chat/send', data)
 
-export const cancelStream = (): Promise<{
+export const cancelStream = (streamId: string): Promise<{
   cancelled: boolean
-  user_id: string
+  stream_id: string
   message: string
-}> => request.post('/chat/cancel', {})
+}> => request.post('/chat/cancel', { stream_id: streamId })
 
 export const respondConsent = (data: {
   request_id: string

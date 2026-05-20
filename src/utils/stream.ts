@@ -34,6 +34,11 @@ export interface StreamCallbacks {
 }
 
 let _activeController: AbortController | null = null
+let _activeStreamId: string | null = null
+
+export function getActiveStreamId(): string | null {
+  return _activeStreamId
+}
 
 export async function streamChat(
   payload: { message: string; context?: Record<string, unknown>; agent_name?: string },
@@ -41,6 +46,7 @@ export async function streamChat(
   callbacks: StreamCallbacks,
 ): Promise<void> {
   _activeController = new AbortController()
+  _activeStreamId = null
 
   let res: Response
   try {
@@ -60,6 +66,7 @@ export async function streamChat(
     return
   } finally {
     _activeController = null
+    _activeStreamId = null
   }
 
   if (!res.ok || !res.body) {
@@ -110,6 +117,9 @@ export async function streamChat(
 
 function dispatchEvent(evt: SseEvent, cb: StreamCallbacks) {
   switch (evt.type) {
+    case 'stream_start':
+      if (evt.stream_id) _activeStreamId = evt.stream_id
+      break
     case 'planning': {
       const items = evt.pipeline ?? []
       const agentDescriptions: Record<string, string> = {}
@@ -194,4 +204,5 @@ function dispatchEvent(evt: SseEvent, cb: StreamCallbacks) {
 export function abortStream(): void {
   _activeController?.abort()
   _activeController = null
+  _activeStreamId = null
 }

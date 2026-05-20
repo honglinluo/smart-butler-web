@@ -4,7 +4,7 @@ import { useChatStore } from '@/stores/chat'
 import { useAuthStore } from '@/stores/auth'
 import { listAgents } from '@/api/agents'
 import { cancelStream as apiCancel } from '@/api/chat'
-import { streamChat, abortStream } from '@/utils/stream'
+import { streamChat, abortStream, getActiveStreamId } from '@/utils/stream'
 import type { AgentInfo, PipelineState } from '@/types'
 import HistoryDrawer from './HistoryDrawer.vue'
 import ConsentDialog from '@/components/ConsentDialog.vue'
@@ -140,9 +140,10 @@ async function sendMessage() {
 async function handleCancel() {
   if (cancelling.value || !chatStore.streaming) return
   cancelling.value = true
+  const streamId = getActiveStreamId()
   try {
     abortStream()
-    await apiCancel()
+    if (streamId) await apiCancel(streamId)
   } finally {
     cancelling.value = false
   }
